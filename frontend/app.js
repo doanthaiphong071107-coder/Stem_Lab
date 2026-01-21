@@ -1,4 +1,8 @@
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+const API_BASE = "";
+
+let audioContext = null;
+let pollInterval = null;
+let currentJobId = null;
 
 const fileInput = document.getElementById("audio-file");
 const selectBtn = document.getElementById("select-btn");
@@ -7,189 +11,149 @@ const progressBar = document.getElementById("progress-bar");
 const statusText = document.getElementById("status-text");
 const stemsContainer = document.getElementById("stems-container");
 
-let selectedFile = null;
+selectBtn.addEventListener("click", () => {
+  fileInput.click();
+});
 
-selectBtn.onclick = () => fileInput.click();
-
-fileInput.onchange = () => {
-  selectedFile = fileInput.files[0];
-  if (!selectedFile) return;
-  statusText.textContent = selectedFile.name;
-  uploadBtn.disabled = false;
-};
-
-uploadBtn.onclick = () => {
-  if (!selectedFile) {
-    statusText.textContent = "Please select a file first";
-    return;
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length > 0) {
+    uploadBtn.disabled = false;
+    statusText.textContent = fileInput.files[0].name;
   }
+});
 
-  uploadBtn.disabled = true;
-  progressBar.style.width = "0%";
-  statusText.textContent = "Uploading…";
+uploadBtn.addEventListener("click", uploadAudio);
+
+function initAudioContext() {
+  if (!audioContext) {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  }
+}
+
+async function uploadAudio() {
+  const file = fileInput.files[0];
+  if (!file) return;
+
+  resetUI();
+  initAudioContext();
 
   const formData = new FormData();
-  formData.append("file", selectedFile);
+  formData.append("file", file);
 
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/process");
+  try {
+    const res = await fetch(`${API_BASE}/process`, {
+      method: "POST",
+      body: formData
+    });
 
-  xhr.upload.onprogress = e => {
-    if (e.lengthComputable) {
-      progressBar.style.width = (e.loaded / e.total * 100) + "%";
-    }
-  };
+    if (!res.ok) throw new Error("Upload failed");
 
-  xhr.onload = () => {
-    if (xhr.status !== 200) {
-      statusText.textContent = "Upload failed";
-      uploadBtn.disabled = false;
+    const data = await res.json();
+    currentJobId = data.job_id;
+
+    statusText.textContent = "Processing…";
+    startPolling(currentJobId);
+
+  } catch (err) {
+    alert("Upload failed");
+  }
+}
+
+function startPolling(jobId) {
+  stopPolling();
+  pollInterval = setInterval(() => pollJob(jobId), 1000);
+}
+
+function stopPolling() {
+  if (pollInterval) {
+    clearInterval(pollInterval);
+    pollInterval = null;
+  }
+}
+
+async function pollJob(jobId) {
+  try {
+    const res = await fetch(`${API_BASE}/jobs/${jobId}`);
+
+    if (res.status === 404) {
+      stopPolling();
+      handleExpiredJob();
       return;
     }
-    const { job_id } = JSON.parse(xhr.responseText);
-    statusText.textContent = "Processing…";
-    pollJob(job_id);
-  };
 
-  xhr.send(formData);
-};
+    if (!res.ok) throw new Error();
 
-function pollJob(jobId) {
-  const timer = setInterval(async () => {
-    const res = await fetch(`/jobs/${jobId}`);
     const data = await res.json();
 
-    if (data.status === "completed") {
-      clearInterval(timer);
-      progressBar.style.width = "100%";
-      statusText.textContent = "Done";
-      renderStems(jobId);
+    if (typeof data.progress === "number") {
+      progressBar.style.width = `${Math.min(100, data.progress)}%`;
     }
 
-    if (data.status === "failed") {
-      clearInterval(timer);
-      statusText.textContent = "Processing failed";
-      uploadBtn.disabled = false;
+    if (data.status === "done") {
+      stopPolling();
+      loadStems(jobId);
     }
-  }, 1000);
+
+  } catch {
+    stopPolling();
+    handleExpiredJob();
+  }
 }
 
-function renderStems(jobId) {
+function loadStems(jobId) {
   stemsContainer.innerHTML = "";
+  statusText.textContent = "Loading stems…";
 
-  const stems = [
-    { name: "vocals", label: "V", cls: "vocals" },
-    { name: "drums",  label: "D", cls: "drums" },
-    { name: "bass",   label: "B", cls: "bass" },
-    { name: "other",  label: "O", cls: "other" }
-  ];
+  const stems = ["vocals", "drums", "bass", "other"];
 
-  stems.forEach(stem => {
-    const row = document.createElement("div");
-    row.className = "stem-row";
-
-    row.innerHTML = `
-      <div class="stem-icon ${stem.cls}">${stem.label}</div>
-      <div class="stem-main">
-        <canvas class="spectrogram" width="800" height="80"></canvas>
-        <div class="controls">
-          <button class="play-btn">▶</button>
-          <input type="range" class="volume" min="0" max="1" step="0.01" value="1">
-          <input type="range" class="timeline" min="0" max="1" step="0.001" value="0">
-          <span class="time">0:00 / 0:00</span>
-          <div class="speed-control">
-            <input type="range" min="0.25" max="2" step="0.01" value="1">
-            <span>1.00×</span>
-          </div>
-        </div>
-      </div>
-      <a class="download-btn" href="/download/${jobId}/${stem.name}">⬇</a>
-    `;
-
-    stemsContainer.appendChild(row);
-    setupStem(row, jobId, stem.name);
-  });
-}
-
-function setupStem(row, jobId, stemName) {
-  const audio = new Audio(`/download/${jobId}/${stemName}`);
-  audio.crossOrigin = "anonymous";
-
-  const source = audioCtx.createMediaElementSource(audio);
-  const analyser = audioCtx.createAnalyser();
-  const gain = audioCtx.createGain();
-
-  analyser.fftSize = 2048;
-  analyser.smoothingTimeConstant = 0.8;
-
-  source.connect(analyser);
-  analyser.connect(gain);
-  gain.connect(audioCtx.destination);
-
-  const canvas = row.querySelector("canvas");
-  const ctx = canvas.getContext("2d");
-  const data = new Uint8Array(analyser.frequencyBinCount);
-
-  function draw() {
-    requestAnimationFrame(draw);
-    analyser.getByteFrequencyData(data);
-
-    ctx.drawImage(canvas, -1, 0);
-    ctx.fillStyle = "black";
-    ctx.fillRect(canvas.width - 1, 0, 1, canvas.height);
-
-    let avg = data.reduce((a, b) => a + b, 0) / data.length;
-    const h = (avg / 255) * canvas.height;
-    const hue = 240 - (avg / 255) * 240;
-
-    ctx.fillStyle = `hsl(${hue},100%,50%)`;
-    ctx.fillRect(canvas.width - 1, canvas.height - h, 1, h);
+  for (const stem of stems) {
+    const url = `${API_BASE}/download/${jobId}/${stem}`;
+    createStemPlayer(stem, url);
   }
 
-  draw();
+  statusText.textContent = "Separation complete";
+}
 
-  const playBtn = row.querySelector(".play-btn");
-  const volume = row.querySelector(".volume");
-  const timeline = row.querySelector(".timeline");
-  const timeLabel = row.querySelector(".time");
-  const speed = row.querySelector(".speed-control input");
-  const speedLabel = row.querySelector(".speed-control span");
+function createStemPlayer(name, url) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "stem";
 
-  const fmt = s => {
-    const m = Math.floor(s / 60);
-    const sec = Math.floor(s % 60);
-    return `${m}:${sec.toString().padStart(2, "0")}`;
-  };
+  const label = document.createElement("div");
+  label.textContent = name;
 
-  audio.onloadedmetadata = () => {
-    timeline.max = audio.duration;
-    timeLabel.textContent = `0:00 / ${fmt(audio.duration)}`;
-  };
+  const audio = document.createElement("audio");
+  audio.src = url;
+  audio.controls = true;
 
-  audio.ontimeupdate = () => {
-    timeline.value = audio.currentTime;
-    timeLabel.textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
-  };
+  const source = audioContext.createMediaElementSource(audio);
+  const gainNode = audioContext.createGain();
+  source.connect(gainNode).connect(audioContext.destination);
 
-  timeline.oninput = () => {
-    audio.currentTime = timeline.value;
-  };
+  const volume = document.createElement("input");
+  volume.type = "range";
+  volume.min = 0;
+  volume.max = 2;
+  volume.step = 0.01;
+  volume.value = 1;
+  volume.addEventListener("input", () => {
+    gainNode.gain.value = volume.value;
+  });
 
-  playBtn.onclick = async () => {
-    if (audioCtx.state === "suspended") await audioCtx.resume();
-    if (audio.paused) {
-      audio.play();
-      playBtn.textContent = "⏸";
-    } else {
-      audio.pause();
-      playBtn.textContent = "▶";
-    }
-  };
+  wrapper.appendChild(label);
+  wrapper.appendChild(audio);
+  wrapper.appendChild(volume);
+  stemsContainer.appendChild(wrapper);
+}
 
-  volume.oninput = e => gain.gain.value = e.target.value;
+function handleExpiredJob() {
+  resetUI();
+  alert("Job expired due to server restart. Please upload again.");
+}
 
-  speed.oninput = e => {
-    audio.playbackRate = e.target.value;
-    speedLabel.textContent = `${(+e.target.value).toFixed(2)}×`;
-  };
+function resetUI() {
+  stopPolling();
+  progressBar.style.width = "0%";
+  statusText.textContent = "Idle";
+  stemsContainer.innerHTML = "";
+  uploadBtn.disabled = true;
 }
