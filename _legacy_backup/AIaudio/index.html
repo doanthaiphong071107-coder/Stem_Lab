@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Audio Editor Pro AI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <h1>🎵 Audio Editor Pro</h1>
+
+        <div class="card">
+            <input type="file" id="audioInput" accept="audio/*">
+            <button onclick="uploadAndProcess()" class="process-btn">Start AI Separation</button>
+            <div id="statusText">Status: Ready</div>
+        </div>
+
+        <div class="waveform-box">
+            <div class="wave-text">Visualizer Area</div>
+        </div>
+
+        <div id="results" class="card" style="display:none;">
+            <h3>Separated Stems</h3>
+            <div id="stemList"></div>
+        </div>
+    </div>
+
+    <script>
+        async function uploadAndProcess() {
+            const fileInput = document.getElementById('audioInput');
+            const status = document.getElementById('statusText');
+            
+            if (fileInput.files.length === 0) return alert("Select a song first!");
+
+            const formData = new FormData();
+            formData.append("file", fileInput.files[0]);
+
+            status.innerHTML = "Processing... (This takes a few minutes)";
+            
+            const response = await fetch("/process", { method: "POST", body: formData });
+            const data = await response.json();
+
+            if (data.folder) {
+                status.innerHTML = "Done!";
+                document.getElementById('results').style.display = "block";
+                // In a full app, you'd list files here to play them
+                alert("AI has split your song into 4 parts in the 'output' folder!");
+            }
+        }
+    </script>
+</body>
+</html>

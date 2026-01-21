@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+demucs
+numpy
+soundfile
+python-multipart

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>StemLab — AI Audio Stem Separator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="/frontend/style.css">
+</head>
+
+<body>
+  <div id="cloud-bg"></div>
+
+  <div class="app">
+
+    <header class="header">
+      <h1 class="logo">Stem<span>Lab</span></h1>
+      <p class="tagline">Separate sound. Shape music.</p>
+    </header>
+
+    <div class="upload-card">
+      <input type="file" id="audio-file" accept="audio/*" hidden>
+
+      <button id="select-btn">Add audio file</button>
+      <button id="upload-btn" disabled>Upload & Separate</button>
+
+      <div class="progress-wrapper">
+        <div id="progress-bar"></div>
+      </div>
+
+      <div id="status-text">No file selected</div>
+    </div>
+
+    <h2 class="section-title">Audio Stems</h2>
+    <div id="stems-container"></div>
+
+  </div>
+
+  <script src="/frontend/app.js"></script>
+</body>
+</html>
